@@ -1,8 +1,14 @@
 package com.v2ray.ang.ui.mobile.main.component
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -15,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,7 +35,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -47,24 +54,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.v2ray.ang.R
 import com.v2ray.ang.ui.mobile.compose.colorFabActive
-import com.v2ray.ang.ui.mobile.compose.colorFabInactiveDark
-import com.v2ray.ang.ui.mobile.compose.colorFabInactiveLight
 import com.v2ray.ang.ui.mobile.main.MainAction
 import kotlinx.coroutines.launch
 
-private val KNOB_SIZE = 56.dp
+private val KNOB_SIZE = 60.dp
 private val BAR_MAX_WIDTH = 480.dp
 private const val TEXT_MAX_SP = 14f
 private const val TEXT_MIN_SP = 10f
 private const val TEXT_LINE_HEIGHT_FACTOR = 1.3f
 
 /**
- * Connection status bar: a rounded track with the status message and the round connect button.
- *
- * The button always sits on the physical right edge, in left-to-right and right-to-left languages
- * alike, and never moves, so the bar can be used with one hand. The message is start-aligned (left
- * in LTR, right in RTL, next to the button). Tapping the track tests the current server. On wide
- * screens the bar is capped at [BAR_MAX_WIDTH] and centered.
+ * Dark VPN connection bar: a rounded track with the status message and a glowing round connect button.
+ * The button always sits on the physical right edge. Tapping the track tests the current server.
  */
 @Composable
 fun MainBottomBar(
@@ -84,8 +85,18 @@ fun MainBottomBar(
         }
     }
 
-    // The track is tall enough for two lines of text at the largest size (at the current font scale), so
-    // its height is the same whether the message takes one line or two, in every language.
+    // Soft pulsing glow, only drawn while connected.
+    val glowTransition = rememberInfiniteTransition(label = "glow")
+    val glow by glowTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "glowAlpha"
+    )
+
     val twoLinesHeight = with(LocalDensity.current) {
         (TEXT_MAX_SP * TEXT_LINE_HEIGHT_FACTOR * 2).sp.toDp()
     }
@@ -94,28 +105,30 @@ fun MainBottomBar(
 
     Box(
         modifier = modifier
-            // On wide screens (tablets, landscape) the bar keeps a phone-like width and stays centered
-            // instead of stretching across the whole screen.
             .widthIn(max = BAR_MAX_WIDTH)
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
     ) {
-        // Forced left-to-right so that the button stays on the physical right edge in every language;
-        // the message below gets the real layout direction back.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(trackHeight)
             ) {
-                // The clipped layer is separate from the button so its shadow is never cut off.
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .shadow(elevation = 3.dp, shape = CircleShape)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .then(
+                            if (isRunning) {
+                                Modifier.border(1.dp, colorFabActive.copy(alpha = 0.5f), CircleShape)
+                            } else {
+                                Modifier
+                            }
+                        )
                         .clickable(onClick = { onAction(MainAction.TestCurrentServer) })
                 )
                 CompositionLocalProvider(LocalLayoutDirection provides textLayoutDirection) {
@@ -123,12 +136,9 @@ fun MainBottomBar(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .fillMaxWidth()
-                            // Room for the button on the right; absolute so it does not flip with the language.
                             .absolutePadding(left = 20.dp, right = KNOB_SIZE + knobInset + 8.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        // At most two lines of a fixed line height, shrinking the font if needed, so a longer
-                        // message (for example a ping result in Persian) never makes the bar taller.
                         var fontSizeSp by remember(displayText) { mutableFloatStateOf(TEXT_MAX_SP) }
                         Text(
                             text = displayText,
@@ -152,26 +162,52 @@ fun MainBottomBar(
                         )
                     }
                 }
-                FloatingActionButton(
-                    onClick = {
-                        if (!isRunning) {
-                            scope.launch {
-                                rotationAnim.animateTo(
-                                    targetValue = 720f,
-                                    animationSpec = tween(durationMillis = 3000)
-                                )
-                            }
-                        }
-                        onAction(MainAction.ToggleService)
-                    },
+
+                // Glowing connect button
+                Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = knobInset)
-                        .size(KNOB_SIZE),
-                    shape = CircleShape,
-                    containerColor = if (isRunning) colorFabActive
-                    else if (isDarkTheme) colorFabInactiveDark
-                    else colorFabInactiveLight
+                        .size(KNOB_SIZE)
+                        .drawBehind {
+                            if (isRunning) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            colorFabActive.copy(alpha = 0.55f * glow),
+                                            Color.Transparent
+                                        ),
+                                        radius = size.minDimension * 0.95f
+                                    )
+                                )
+                            }
+                        }
+                        .clip(CircleShape)
+                        .background(
+                            if (isRunning) colorFabActive
+                            else MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                        .border(
+                            width = 2.dp,
+                            color = if (isRunning) Color.White.copy(alpha = 0.6f)
+                            else MaterialTheme.colorScheme.outline,
+                            shape = CircleShape
+                        )
+                        .clickable {
+                            if (!isRunning) {
+                                scope.launch {
+                                    rotationAnim.animateTo(
+                                        targetValue = 720f,
+                                        animationSpec = tween(durationMillis = 3000)
+                                    )
+                                }
+                            }
+                            onAction(MainAction.ToggleService)
+                        }
+                        .semantics {
+                            contentDescription = if (isRunning) "stop" else "start"
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         painter = if (isRunning) painterResource(R.drawable.ic_stop_24dp)
@@ -179,9 +215,9 @@ fun MainBottomBar(
                         contentDescription = stringResource(
                             if (isRunning) R.string.acc_stop else R.string.acc_start
                         ),
-                        tint = Color.White,
+                        tint = if (isRunning) Color(0xFF04222E) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(26.dp)
                             .graphicsLayer { rotationZ = rotationAnim.value }
                     )
                 }
