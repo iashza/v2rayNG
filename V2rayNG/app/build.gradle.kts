@@ -14,11 +14,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.v2ray.ang"
+        applicationId = "com.darkvpn.app"
         minSdk = 24
         targetSdk = 37
         versionCode = 763
-        versionName = "2.4.3"
+        versionName = "1.0"
 
         val abiFilterList = (properties["ABI_FILTERS"] as? String)?.split(';')
         splits {
